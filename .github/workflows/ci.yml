@@ -8,13 +8,15 @@ on:
 permissions:
   contents: read
 
-# A newer commit on the same branch or PR cancels the run it replaces.
+# A newer commit on a PR cancels the run it replaces. On main every commit keeps
+# its result, because a release needs it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
   # One job on purpose: every extra job would compile Slint again.
+  # The rules of main require this job by its name.
   check:
     runs-on: windows-latest
     timeout-minutes: 30

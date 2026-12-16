@@ -1,0 +1,575 @@
+import { Button, LineEdit, Palette, ScrollView, Switch } from "std-widgets.slint";
+export { Palette }
+
+export struct LimitRow {
+    label: string,
+    percent: string,
+    fraction: float,
+    // 0 normal, 1 high, 2 almost out.
+    level: int,
+    reset: string,
+}
+
+export struct ProviderCard {
+    name: string,
+    letter: string,
+    color: color,
+    note: string,
+    failed: bool,
+    limits: [LimitRow],
+}
+
+// A tracked account, as the settings show it.
+export struct ProviderRow {
+    name: string,
+    letter: string,
+    color: int,
+    enabled: bool,
+    account: string,
+}
+
+// An account found on this PC that is not tracked.
+export struct FoundRow {
+    name: string,
+    account: string,
+}
+
+// Neutral surfaces, light and dark after the Windows setting. The provider's
+// colour is the only strong one, so the bars stand out. Text passes 4.5:1 and
+// bars 3:1 on the surfaces they are used on.
+global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> page: dark ? #202020 : #f3f3f3;
+    out property <color> card: dark ? #2b2b2b : #ffffff;
+    out property <color> line: dark ? #3a3a3a : #e2e5ea;
+    out property <color> hover: dark ? #383838 : #e6e8ec;
+    out property <color> track: dark ? #454545 : #e4e7ec;
+    out property <color> ink: dark ? #f5f5f5 : #1b1f27;
+    out property <color> soft: dark ? #b4b8c0 : #565e6c;
+    out property <color> focus: dark ? #ffffff : #1b1f27;
+    out property <color> warning: dark ? #ffc04d : #8f4a00;
+    out property <color> danger: dark ? #ff9c8f : #b3172f;
+    pure public function level(value: int, normal: color) -> color {
+        return value == 2 ? self.danger : value == 1 ? self.warning : normal;
+    }
+    // The disc colours are dark; on a dark card they need more light.
+    pure public function bar(base: color) -> color {
+        return self.dark ? base.mix(#ffffff, 0.5) : base;
+    }
+}
+
+component Label inherits Text {
+    color: Theme.ink;
+    font-size: 13px;
+    overflow: elide;
+    vertical-alignment: center;
+}
+
+component Muted inherits Label {
+    color: Theme.soft;
+    font-size: 12px;
+}
+
+component Note inherits Text {
+    in property <bool> failed;
+    color: failed ? Theme.warning : Theme.soft;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+component SectionTitle inherits Label {
+    font-weight: 600;
+    height: 24px;
+    accessible-role: text;
+}
+
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+// The tray icon's disc and letter. The bars below it already show the usage,
+// so the ring stays in the tray.
+component Badge inherits Rectangle {
+    in property <string> letter;
+    in property <color> fill;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.fill;
+    Text {
+        text: root.letter;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A toolbar button drawn with a path in a 16x16 box.
+component IconButton inherits Rectangle {
+    in property <string> label;
+    in property <string> commands;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    background: touch.pressed ? Theme.line : touch.has-hover && root.enabled ? Theme.hover : transparent;
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.focus;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.commands;
+        stroke: root.enabled ? Theme.ink : Theme.soft;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        // Tab only: the TouchArea above keeps the clicks.
+        focus-on-click: false;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+component LimitLine inherits VerticalLayout {
+    in property <LimitRow> item;
+    in property <color> color;
+    spacing: 5px;
+    accessible-role: text;
+    accessible-label: item.label + ": " + item.percent + ", " + item.reset;
+
+    HorizontalLayout {
+        spacing: 8px;
+        Label { text: root.item.label; }
+        Muted { text: root.item.reset; horizontal-stretch: 1; horizontal-alignment: right; }
+        Label {
+            text: root.item.percent;
+            font-weight: 700;
+            color: Theme.level(root.item.level, Theme.ink);
+            min-width: 40px;
+            horizontal-alignment: right;
+        }
+    }
+    Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            // A used limit shows at least a dot.
+            width: root.item.fraction <= 0 ? 0px : max(6px, parent.width * min(root.item.fraction, 1));
+            border-radius: 3px;
+            background: Theme.level(root.item.level, Theme.bar(root.color));
+        }
+    }
+}
+
+component UsageCard inherits Card {
+    in property <ProviderCard> provider;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Badge { letter: root.provider.letter; fill: root.provider.color; }
+            Label { text: root.provider.name; font-size: 14px; font-weight: 600; horizontal-stretch: 1; }
+        }
+        for limit in root.provider.limits : LimitLine {
+            item: limit;
+            color: root.provider.color;
+        }
+        if root.provider.note != "" : Note { text: root.provider.note; failed: root.provider.failed; }
+    }
+}
+
+component Swatch inherits Rectangle {
+    in property <color> fill;
+    in property <bool> chosen;
+    in property <string> label;
+    callback clicked;
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    border-width: chosen || focus.has-focus ? 2px : 0px;
+    border-color: focus.has-focus ? Theme.focus : Theme.soft;
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checked: root.chosen;
+    accessible-action-default => { root.clicked(); }
+    Rectangle { width: 20px; height: 20px; border-radius: 10px; background: root.fill; }
+    if root.chosen : Path {
+        width: 10px;
+        height: 10px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 2 8 L 6.5 12.5 L 14 4";
+        stroke: #ffffff;
+        stroke-width: 2px;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+component AccountCard inherits Card {
+    in property <ProviderRow> account;
+    in property <[color]> colors;
+    in property <[string]> color-names;
+    in-out property <bool> open;
+    property <int> picked: account.color;
+    callback toggled(bool);
+    callback save(string, string, int);
+    callback remove;
+    callback sign-in;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Badge { letter: root.account.letter; fill: root.colors[root.account.color]; }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Label { text: root.account.name; font-weight: 600; }
+                Muted { text: root.account.account; }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    label: "Edit " + root.account.name;
+                    commands: root.open ? "M 3 10 L 8 5 L 13 10" : "M 3 6 L 8 11 L 13 6";
+                    clicked => { root.open = !root.open; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    accessible-label: "Show " + root.account.name;
+                    checked: root.account.enabled;
+                    toggled => { root.toggled(self.checked); }
+                }
+            }
+        }
+        if root.open : VerticalLayout {
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Muted { text: "Name"; }
+                    name := LineEdit { text: root.account.name; accessible-label: "Name"; }
+                }
+                VerticalLayout {
+                    spacing: 4px;
+                    Muted { text: "Letter"; }
+                    letter := LineEdit { width: 56px; text: root.account.letter; accessible-label: "Letter"; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                for fill[i] in root.colors : Swatch {
+                    fill: fill;
+                    label: root.color-names[i];
+                    chosen: root.picked == i;
+                    clicked => { root.picked = i; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: "Save";
+                    primary: true;
+                    clicked => {
+                        root.save(name.text, letter.text, root.picked);
+                        root.open = false;
+                    }
+                }
+                Button { text: "Sign in"; clicked => { root.sign-in(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Remove"; clicked => { root.remove(); } }
+            }
+        }
+    }
+}
+
+export component Tray inherits SystemTrayIcon {
+    // The app's own icon, for when there is no account to show.
+    in property <image> badge: @image-url("../assets/app.png");
+    in property <string> hint: "Agents Usage Tray";
+    in property <[string]> lines;
+    in property <bool> autostart;
+    callback toggle;
+    callback open;
+    callback settings;
+    callback refresh;
+    callback toggle-autostart;
+    callback quit;
+
+    icon: badge;
+    tooltip: hint;
+    clicked => { root.toggle(); }
+
+    Menu {
+        for line in root.lines : MenuItem { title: line; enabled: false; }
+        MenuSeparator { }
+        MenuItem { title: "Open usage"; activated => { root.open(); } }
+        MenuItem { title: "Refresh"; activated => { root.refresh(); } }
+        MenuItem { title: "Settings"; activated => { root.settings(); } }
+        MenuItem {
+            title: "Start with Windows";
+            checkable: true;
+            checked: root.autostart;
+            activated => { root.toggle-autostart(); }
+        }
+        MenuSeparator { }
+        MenuItem { title: "Quit"; activated => { root.quit(); } }
+    }
+}
+
+export component Panel inherits Window {
+    title: "Agents Usage Tray";
+    // Windows still rounds and shadows a window without a frame.
+    no-frame: true;
+    icon: @image-url("../assets/app.png");
+    background: Theme.page;
+    always-on-top: true;
+    // As tall as its content, up to a limit where the list starts to scroll.
+    // `place` in `src/app.rs` keeps the bottom edge next to the taskbar.
+    out property <length> panel-width: 360px;
+    out property <length> panel-height: min(640px, header.height + list.preferred-height);
+    width: root.panel-width;
+    height: root.panel-height;
+    forward-focus: keys;
+
+    in-out property <bool> settings;
+    in property <string> status;
+    in property <bool> checking;
+    in property <string> notice;
+    in property <[ProviderCard]> providers;
+    in property <[ProviderRow]> accounts;
+    in property <[FoundRow]> found;
+    in property <string> missing;
+    in property <bool> can-add-claude;
+    in property <[color]> colors;
+    in property <[string]> color-names;
+    in property <bool> autostart;
+    in property <string> version;
+
+    callback refresh;
+    callback close-panel;
+    callback resized;
+    callback open-settings;
+    callback toggle-account(int, bool);
+    callback save-account(int, string, string, int);
+    callback remove-account(int);
+    callback sign-in(int);
+    callback add-found(int);
+    callback add-claude(string);
+    callback toggle-autostart;
+
+    changed panel-height => { root.resized(); }
+    changed settings => {
+        view.content-y = 0;
+        // The button that was pressed is gone; keep Esc working.
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.settings) {
+                    root.settings = false;
+                } else {
+                    root.close-panel();
+                }
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            header := Rectangle {
+                height: 56px;
+                HorizontalLayout {
+                    padding-left: root.settings ? 8px : 16px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    if root.settings : VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            label: "Back to usage";
+                            commands: "M 10 3 L 5 8 L 10 13";
+                            clicked => { root.settings = false; }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Label {
+                            text: root.settings ? "Settings" : "Agents Usage";
+                            font-size: 16px;
+                            font-weight: 600;
+                        }
+                        if !root.settings : Muted { text: root.status; }
+                    }
+                    if !root.settings : VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            label: "Refresh";
+                            enabled: !root.checking;
+                            commands: "M 13.5 8 A 5.5 5.5 0 1 1 11.9 4.1 L 13.5 5.6 M 13.5 2 L 13.5 5.6 L 9.9 5.6";
+                            clicked => { root.refresh(); }
+                        }
+                    }
+                    if !root.settings : VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            label: "Settings";
+                            // Three sliders.
+                            commands: "M 2 4 L 8.5 4 M 12.5 4 L 14 4 M 8.5 4 A 2 2 0 1 0 12.5 4 A 2 2 0 1 0 8.5 4 M 2 12 L 3.5 12 M 7.5 12 L 14 12 M 3.5 12 A 2 2 0 1 0 7.5 12 A 2 2 0 1 0 3.5 12";
+                            clicked => { root.open-settings(); }
+                        }
+                    }
+                }
+            }
+
+            view := ScrollView {
+                vertical-stretch: 1;
+                list := VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-bottom: 12px;
+
+                    if root.notice != "" : Note { text: root.notice; failed: true; }
+
+                    if !root.settings : VerticalLayout {
+                        spacing: 8px;
+                        for provider in root.providers : UsageCard { provider: provider; }
+                        if root.providers.length == 0 : Card {
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                Note { text: "No accounts to show yet. Add the ones you use."; }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Button { text: "Open settings"; primary: true; clicked => { root.open-settings(); } }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.settings : VerticalLayout {
+                        spacing: 8px;
+                        SectionTitle { text: "Accounts"; }
+                        for row[i] in root.accounts : AccountCard {
+                            account: row;
+                            colors: root.colors;
+                            color-names: root.color-names;
+                            toggled(on) => { root.toggle-account(i, on); }
+                            save(name, letter, color) => { root.save-account(i, name, letter, color); }
+                            remove => { root.remove-account(i); }
+                            sign-in => { root.sign-in(i); }
+                        }
+
+                        if root.found.length > 0 : SectionTitle { text: "Found on this PC"; }
+                        for row[i] in root.found : Card {
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Label { text: row.name; font-weight: 600; }
+                                    Muted { text: row.account; }
+                                }
+                                Button { text: "Add"; clicked => { root.add-found(i); } }
+                            }
+                        }
+
+                        if root.can-add-claude : SectionTitle { text: "Add another Claude account"; }
+                        if root.can-add-claude : Card {
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    new-name := LineEdit {
+                                        horizontal-stretch: 1;
+                                        placeholder-text: "Work";
+                                        accessible-label: "Name of the new account";
+                                        accepted => { add.clicked(); }
+                                    }
+                                    add := Button {
+                                        text: "Sign in";
+                                        clicked => {
+                                            root.add-claude(new-name.text);
+                                            new-name.text = "";
+                                        }
+                                    }
+                                }
+                                Note { text: "Name it, then sign in with the Claude Code window that opens. Your other accounts stay signed in."; }
+                            }
+                        }
+                        if root.missing != "" : Note { text: root.missing; }
+
+                        SectionTitle { text: "General"; }
+                        Card {
+                            HorizontalLayout {
+                                padding: 12px;
+                                Label { text: "Start with Windows"; horizontal-stretch: 1; }
+                                Switch {
+                                    accessible-label: "Start with Windows";
+                                    checked: root.autostart;
+                                    toggled => { root.toggle-autostart(); }
+                                }
+                            }
+                        }
+                        Muted { text: "Agents Usage Tray " + root.version; horizontal-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,69 @@
+name: Release
+
+# Only a `v1.2.3` tag builds the app, and then publishes it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # creates the release
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Before the slow build: tag, Cargo.toml and changelog must agree.
+      - name: Read the version and its notes
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:TAG -ne "v$version") { throw "Tag $env:TAG does not match version $version" }
+          $changelog = Get-Content CHANGELOG.md -Raw
+          $found = [regex]::Match($changelog, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.+?)(?=^## |\z)")
+          if (-not $found.Success) { throw "CHANGELOG.md has no entry for $version" }
+          $found.Groups[1].Value.Trim() | Set-Content "$env:RUNNER_TEMP\notes.md"
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Compress-Archive target\release\agents-usage-tray.exe, LICENSE "dist\agents-usage-tray-$env:VERSION-windows-x64-portable.zip"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$env:VERSION" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'The installer did not compile' }
+          Get-ChildItem dist | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content "$env:RUNNER_TEMP\SHA256SUMS.txt"
+          Move-Item "$env:RUNNER_TEMP\SHA256SUMS.txt" dist
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $files = (Get-ChildItem dist).FullName
+          gh release create $env:TAG $files --verify-tag --title "Agents Usage Tray $env:TAG" --notes-file "$env:RUNNER_TEMP\notes.md"
+          if ($LASTEXITCODE -ne 0) { throw 'The release was not created' }

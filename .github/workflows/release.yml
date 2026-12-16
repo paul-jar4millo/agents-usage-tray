@@ -62,10 +62,11 @@ jobs:
           Compress-Archive target\release\agents-usage-tray.exe, LICENSE "dist\agents-usage-tray-$env:VERSION-windows-x64-portable.zip"
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$env:VERSION" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw 'The installer did not compile' }
-          Get-ChildItem dist | ForEach-Object {
-            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Set-Content "$env:RUNNER_TEMP\SHA256SUMS.txt"
-          Move-Item "$env:RUNNER_TEMP\SHA256SUMS.txt" dist
+          $sums = Get-ChildItem dist | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)`n"
+          }
+          # `sha256sum -c` does not accept Windows line endings.
+          Set-Content dist\SHA256SUMS.txt (-join $sums) -NoNewline
           Get-Content dist\SHA256SUMS.txt
 
       # Proves that these files were built here, from this commit.

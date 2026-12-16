@@ -48,10 +48,18 @@ In a debug build, `cargo run -- --report` prints the limits of each account, and
 3. Add a module in `src/providers/`, a `Kind` and the arms the compiler asks for.
 4. Test the parser with a sample reply that has no personal data.
 
+## Propose a change
+
+`main` only takes pull requests, and only when CI passes: format, lints, tests
+and the offscreen check of the interface.
+
 ## Release
 
-1. Set the version in `Cargo.toml` and give it an entry in `CHANGELOG.md`.
-2. Push a tag such as `v0.1.0`. The release workflow builds the installer, the
-   portable zip and the checksums, and publishes them.
+1. In a pull request, set the version in `Cargo.toml` and give it an entry in
+   `CHANGELOG.md`.
+2. After the merge, wait for CI to pass on `main`.
+3. Tag that commit, such as `v0.1.0`, and push the tag. The release workflow
+   checks that CI passed, then builds, signs the provenance of the files and
+   publishes them.
 
 The app icon comes from `uv run --with pillow scripts/make-icon.py`.

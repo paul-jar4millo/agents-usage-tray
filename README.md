@@ -71,6 +71,13 @@ There is also a portable `.zip`. The files are not code-signed, so SmartScreen
 may warn you: choose **More info > Run anyway**, after comparing the file with
 `SHA256SUMS.txt` if you want to be sure.
 
+Releases after 0.1.0 also carry a signed proof that GitHub built them from this
+repository. To check it, use the [GitHub CLI](https://cli.github.com):
+
+```powershell
+gh attestation verify <file> --repo paul-jar4millo/agents-usage-tray
+```
+
 ## Use
 
 | To | Do |
